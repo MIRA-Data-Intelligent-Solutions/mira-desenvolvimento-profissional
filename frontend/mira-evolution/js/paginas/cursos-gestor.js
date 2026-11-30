@@ -14,21 +14,61 @@ $(function () {
   buscarCatalogoCursos()
     .then(function (dados) {
       db = dados;
-      $('#kpis').html(db.kpis.map(kpiLeft).join(''));
       $('#pills-categoria').html(['Todos'].concat(db.categories).map(function (c) {
         return '<button type="button" class="pill" data-categoria="' + esc(c) + '" aria-pressed="' + (c === 'Todos') + '">' + esc(c) + '</button>';
       }).join(''));
-      desenharTabela();
+      desenhar();
     })
     .catch(mostrarErroDaPagina);
 
   /* ---------------------------------------------------------------- desenho */
 
-  function desenharTabela() {
+  /** Cursos que passam pela busca e pela categoria escolhida. */
+  function cursosFiltrados() {
     var q = normalize(filtros.busca);
-    var lista = db.items.filter(function (c) {
+    return db.items.filter(function (c) {
       return (filtros.categoria === 'Todos' || c.category === filtros.categoria) && (!q || normalize(c.title).indexOf(q) !== -1);
     });
+  }
+
+  /** Redesenha os cards e a tabela com o mesmo recorte. */
+  function desenhar() {
+    var lista = cursosFiltrados();
+    desenharKpis(lista);
+    desenharTabela(lista);
+  }
+
+  /**
+   * Cards calculados sobre os cursos filtrados (mesmas regras do back-end).
+   * Sem filtro, ou se a API não mandar completed/enrolledIds (ex.: dados locais), usa os kpis prontos.
+   */
+  function desenharKpis(lista) {
+    var semFiltro = filtros.categoria === 'Todos' && !normalize(filtros.busca);
+    var temDetalhe = db.items.every(function (c) { return 'completed' in c && 'enrolledIds' in c; });
+    if (semFiltro || !temDetalhe) {
+      $('#kpis').html(db.kpis.map(kpiLeft).join(''));
+      return;
+    }
+
+    var ativos = 0, matriculas = 0, concluidos = 0, pessoas = {};
+    lista.forEach(function (c) {
+      if (c.status === 'Ativo') ativos++;
+      matriculas += c.enrolled;
+      concluidos += c.completed;
+      c.enrolledIds.forEach(function (id) { pessoas[id] = true; });
+    });
+    var taxa = matriculas ? Math.round(100 * concluidos / matriculas) : 0;
+    var numero = function (n) { return n.toLocaleString('pt-BR'); };
+
+    $('#kpis').html([
+      { label: 'Total de Cursos', value: numero(ativos), note: 'ativos no filtro' },
+      { label: 'Colaboradores Inscritos', value: numero(Object.keys(pessoas).length), note: 'da sua equipe, no filtro' },
+      { label: 'Cursos Concluídos', value: numero(concluidos), note: 'pela sua equipe, no filtro' },
+      { label: 'Taxa Média de Conclusão', value: taxa + '%', note: 'das matrículas no filtro' }
+    ].map(kpiLeft).join(''));
+  }
+
+  function desenharTabela(lista) {
     if (!lista.length) {
       $('#tabela-cursos').html(emptyState({ title: 'Nenhum curso encontrado', text: 'Altere a busca ou a categoria.', iconName: 'book-open' }));
       return;
@@ -49,13 +89,13 @@ $(function () {
 
   $('#busca').on('input', debounce(function () {
     filtros.busca = $('#busca').val();
-    desenharTabela();
+    desenhar();
   }, 250));
 
   $('#pills-categoria').on('click', '.pill', function () {
     $('#pills-categoria .pill').attr('aria-pressed', 'false');
     $(this).attr('aria-pressed', 'true');
     filtros.categoria = $(this).data('categoria');
-    desenharTabela();
+    desenhar();
   });
 });

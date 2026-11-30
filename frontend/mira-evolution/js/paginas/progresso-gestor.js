@@ -6,7 +6,8 @@ $(function () {
 
   /* ---------------------------------------------------------------- estado */
 
-  var filtros = { setor: 'todos', de: null, ate: null };
+  var TODOS = 'todos';      // mesma chave da série da equipe inteira em dailyHours
+  var filtros = { setor: TODOS, de: null, ate: null };   // o setor filtra gráfico, ranking e cards; o período, só o gráfico
   var progresso = null;     // indicadores e ranking
   var dashboard = null;     // datas e horas diárias por setor (mesma resposta da API)
   var setores = [];
@@ -21,10 +22,9 @@ $(function () {
       setores = dados.sectors;
 
       $('#filtro-setor').append(setores.map(function (s) {
-        return '<option value="' + s.id + '">Setor: ' + esc(s.name) + '</option>';
-      }).join(''));
+        return '<option value="' + esc(s.id) + '">Setor: ' + esc(s.name) + '</option>';
+      }).join('')).val(TODOS);
 
-      $('#kpis').html(progresso.kpis.map(kpiLeft).join(''));
       desenhar();
     })
     .catch(mostrarErroDaPagina);
@@ -40,42 +40,79 @@ $(function () {
     $('#botao-periodo').attr('aria-label', 'Período: ' + formatDate(p.de) + ' a ' + formatDate(p.ate));
     $('#botao-periodo [data-range-label]').text(formatDate(p.de) + ' - ' + formatDate(p.ate));
 
-    // Uma área no gráfico por setor (ou só a do setor escolhido): progresso médio dos colaboradores por dia
-    var ids = filtros.setor === 'todos' ? progresso.legendSectors : [filtros.setor];
-    var series = ids.map(function (id) {
-      var s = setores.filter(function (x) { return x.id === id; })[0];
-      var corte = recortarPeriodo(dashboard.dates, dashboard.dailyProgress[id], p.de, p.ate);
-      return { name: s.name, color: s.color, data: corte.values, categories: corte.categories };
-    });
-    desenharGrafico(series);
-    desenharRanking();
+    // Duas linhas: horas totais e de desenvolvimento por dia do setor escolhido (ou da equipe, em "todos")
+    var horas = (dashboard.dailyHours || {})[filtros.setor] || {};
+    desenharGrafico(seriesHoras(dashboard.dates, function (key) { return horas[key]; }, p.de, p.ate));
+
+    var lista = rankingFiltrado();
+    desenharKpis(lista);
+    desenharRanking(lista);
   }
 
-  function desenharGrafico(series) {
+  /** Colaboradores do setor escolhido (todos, em "Todos os setores"). */
+  function rankingFiltrado() {
+    if (filtros.setor === TODOS) return progresso.ranking;
+    var nomeDoSetor = (setores.filter(function (s) { return s.id === filtros.setor; })[0] || {}).name;
+    return progresso.ranking.filter(function (r) {
+      return r.sectorId !== undefined ? r.sectorId === filtros.setor : r.sector === nomeDoSetor;
+    });
+  }
+
+  /**
+   * Cards do setor escolhido, com as mesmas contas do back-end. Em "Todos os setores",
+   * ou se a API não mandar enrollments/progressSum/hoursExact (ex.: dados locais), usa os kpis prontos.
+   */
+  function desenharKpis(lista) {
+    var temDetalhe = progresso.ranking.every(function (r) {
+      return 'enrollments' in r && 'progressSum' in r && 'hoursExact' in r;
+    });
+    if (filtros.setor === TODOS || !temDetalhe) {
+      $('#kpis').html(progresso.kpis.map(kpiLeft).join(''));
+      return;
+    }
+
+    var matriculas = 0, somaPercentual = 0, concluidos = 0, horas = 0;
+    lista.forEach(function (r) {
+      matriculas += r.enrollments;
+      somaPercentual += r.progressSum;
+      concluidos += r.completed;
+      horas += r.hoursExact;
+    });
+    var pessoas = lista.length;
+    var progressoGeral = matriculas ? Math.round(somaPercentual / matriculas) : 0;
+    var mediaHoras = pessoas ? horas / pessoas : 0;
+    var taxa = matriculas ? Math.round(100 * concluidos / matriculas) : 0;
+
+    $('#kpis').html([
+      { label: 'Progresso Geral', value: progressoGeral + '%', note: 'Média das matrículas do setor' },
+      { label: 'Média de Horas', value: mediaHoras.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + 'h', note: 'Concluídos + em andamento, por colaborador do setor' },
+      { label: 'Taxa de Conclusão', value: taxa + '%', note: 'Proporção de matrículas concluídas no setor' },
+      { label: 'Colaboradores Ativos', value: String(pessoas), note: 'Neste setor' }
+    ].map(kpiLeft).join(''));
+  }
+
+  function desenharGrafico(grafHoras) {
     if (grafico) { grafico.destroy(); grafico = null; }
-    $('#legenda').html(legend(series));
-    var categorias = series.length ? series[0].categories : [];
-    if (!categorias.length) {
+    $('#legenda').html(legend(LINHAS_HORAS));
+    if (!dashboard.dates.length || !grafHoras.categories.length) {
       $('#grafico-progresso').html(emptyState({ title: 'Sem dados no período', text: 'Escolha outro intervalo de datas.', iconName: 'calendar' }));
       return;
     }
     $('#grafico-progresso').empty();
     grafico = areaChart(document.getElementById('grafico-progresso'), {
-      categories: categorias,
-      series: series.map(function (s) { return { name: s.name, color: s.color, data: s.data }; }),
+      categories: grafHoras.categories,
+      series: grafHoras.series,
       height: 280,
       formatX: function (c) { return formatDate(c, 'DD/MM'); },
       formatTitle: function (c) { return formatDate(c); },
-      formatY: function (v) { return Number(v.toFixed(1)) + '%'; },
-      ariaLabel: 'Evolução do progresso médio por setor'
+      formatY: formatHours,
+      ariaLabel: filtros.setor === TODOS ? 'Evolução do desenvolvimento da equipe' : 'Evolução do desenvolvimento do setor'
     });
   }
 
-  function desenharRanking() {
-    var nomeDoSetor = (setores.filter(function (s) { return s.id === filtros.setor; })[0] || {}).name;
-    var lista = progresso.ranking.filter(function (r) { return filtros.setor === 'todos' || r.sector === nomeDoSetor; });
+  function desenharRanking(lista) {
     if (!lista.length) {
-      $('#ranking').html(emptyState({ title: 'Sem colaboradores neste setor', iconName: 'users' }));
+      $('#ranking').html(emptyState({ title: filtros.setor === TODOS ? 'Sem colaboradores na equipe' : 'Sem colaboradores neste setor', iconName: 'users' }));
       return;
     }
     $('#ranking').html('<div class="table-wrap"><table class="table responsive-table">' +

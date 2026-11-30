@@ -69,19 +69,26 @@ $(function () {
 
   function desenharGrafico(visao, p) {
     if (grafico) { grafico.destroy(); grafico = null; }
-    var serie = recortarPeriodo(
-      visao.evolution.map(function (x) { return x.date; }),
-      visao.evolution.map(function (x) { return x.value; }),
+    $('#legenda-evolucao').html(legend(LINHAS_HORAS));
+    // Duas linhas: horas totais (HORAS_TOTAL) e horas de desenvolvimento (HORAS_DESENVOLVIMENTO)
+    var pontos = visao.evolution;
+    var grafHoras = seriesHoras(
+      pontos.map(function (x) { return x.date; }),
+      function (key) { return pontos.map(function (x) { return x[key]; }); },
       p.de, p.ate);
+    if (!pontos.length || !grafHoras.categories.length) {
+      $('#grafico-evolucao').html(emptyState({ title: 'Sem registros de horas no período', iconName: 'calendar' }));
+      return;
+    }
     $('#grafico-evolucao').empty();
     grafico = areaChart(document.getElementById('grafico-evolucao'), {
-      categories: serie.categories,
-      series: [{ name: 'Progresso', color: 'var(--chart-line)', data: serie.values }],
+      categories: grafHoras.categories,
+      series: grafHoras.series,
       height: 210,
       formatX: function (c) { return formatDate(c, 'DD/MM'); },
       formatTitle: function (c) { return formatDate(c); },
-      formatY: function (v) { return Number(v.toFixed(1)) + '%'; },
-      ariaLabel: 'Evolução do meu progresso por dia'
+      formatY: formatHours,
+      ariaLabel: 'Evolução do meu desenvolvimento por dia'
     });
   }
 

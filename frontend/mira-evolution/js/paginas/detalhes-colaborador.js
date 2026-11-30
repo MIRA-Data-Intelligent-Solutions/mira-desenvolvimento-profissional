@@ -85,18 +85,23 @@ $(function () {
     if (grafico) { grafico.destroy(); grafico = null; }
     var pontos = colaborador.frequency.slice(-diasEscolhidos());
     if (!colaborador.frequency.length) {
-      $('#grafico-frequencia').removeClass('detail__plot').html(emptyState({ title: 'Sem registros de progresso', iconName: 'calendar' }));
+      $('#legenda-frequencia').empty();
+      $('#grafico-frequencia').removeClass('detail__plot').html(emptyState({ title: 'Sem registros de horas', iconName: 'calendar' }));
       return;
     }
+    $('#legenda-frequencia').html(legend(LINHAS_HORAS));
     $('#grafico-frequencia').empty();
     grafico = areaChart(document.getElementById('grafico-frequencia'), {
       categories: pontos.map(function (p) { return p.date; }),
-      series: [{ name: 'Progresso', color: 'var(--chart-line)', data: pontos.map(function (p) { return p.value; }) }],
+      // Duas linhas: horas totais (HORAS_TOTAL) e horas de desenvolvimento (HORAS_DESENVOLVIMENTO)
+      series: LINHAS_HORAS.map(function (l) {
+        return { name: l.name, color: l.color, data: pontos.map(function (p) { return Number(p[l.key]) || 0; }) };
+      }),
       height: 214,
       formatX: function (c) { return formatDate(c, 'DD/MM'); },
       formatTitle: function (c) { return formatDate(c); },
-      formatY: function (v) { return Math.round(v) + '%'; },
-      ariaLabel: 'Evolução do Progresso'
+      formatY: formatHours,
+      ariaLabel: 'Evolução do desenvolvimento'
     });
   }
 

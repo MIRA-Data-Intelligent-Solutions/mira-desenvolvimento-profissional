@@ -56,11 +56,12 @@
             <div class="dash-row dash-row--chart">
               <section class="card card--panel dash-chart" aria-labelledby="chart-title">
                 <div class="card__head">
-                  <h2 class="card__title" id="chart-title">Evolução do progresso médio</h2>
+                  <h2 class="card__title" id="chart-title">Evolução do desenvolvimento</h2>
+                  <div class="chart-head" style="margin-bottom:0"><span id="legenda-grafico" style="display:contents"></span>
                   <label class="select select--sm"><span class="sr-only">Filtrar por setor</span>
                     <select id="filtro-setor-grafico"><option value="todos">Todos</option></select>
                     <i data-icone="chevron-down" data-tamanho="12"></i>
-                  </label>
+                  </label></div>
                 </div>
                 <div class="dash-chart__plot" id="grafico-horas"></div>
               </section>

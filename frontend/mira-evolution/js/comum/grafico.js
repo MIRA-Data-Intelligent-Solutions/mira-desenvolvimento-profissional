@@ -247,7 +247,36 @@ function legend(items) {
     .join('')}</ul>`;
 }
 
+/**
+ * As duas linhas dos gráficos de evolução (Registro_Progresso): HORAS_TOTAL e HORAS_DESENVOLVIMENTO.
+ * `key` é o campo que vem da API. A linha total vem primeiro para ficar atrás da de desenvolvimento.
+ */
+const LINHAS_HORAS = [
+  { key: 'total', name: 'Horas totais', color: 'var(--c-purple)' },
+  { key: 'development', name: 'Horas de desenvolvimento', color: 'var(--chart-line)' },
+];
+
+/**
+ * Monta as séries das duas linhas de horas, recortadas no período.
+ * `valoresDe(key)` devolve os valores da linha (alinhados com `datas`).
+ * Retorna { categories, series: [{ name, color, data }] }.
+ */
+function seriesHoras(datas, valoresDe, de, ate) {
+  let categories = [];
+  const series = LINHAS_HORAS.map((linha) => {
+    const corte = recortarPeriodo(datas, valoresDe(linha.key), de, ate);
+    categories = corte.categories;
+    return { name: linha.name, color: linha.color, data: corte.values };
+  });
+  return { categories, series };
+}
+
+const formatHours = (v) => `${Number(v.toFixed(1)).toLocaleString('pt-BR')}h`;
+
   // funções usadas pelas páginas
   window.areaChart = areaChart;
   window.legend = legend;
+  window.LINHAS_HORAS = LINHAS_HORAS;
+  window.seriesHoras = seriesHoras;
+  window.formatHours = formatHours;
 })();

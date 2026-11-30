@@ -382,11 +382,8 @@ def montar_detalhe_colaborador(colaborador, matriculas, habilidades, competencia
             "inProgress": {"value": em_andamento, "note": "matrículas ativas"},
             "completed": {"value": len(concluidas), "note": "cursos finalizados"},
         },
-        # gráfico de "frequência": histórico PROGRESSO_USUARIO de Registro_Progresso
-        "frequency": [
-            {"date": h["data_registro"].date().isoformat(), "value": float(h["valor"])}
-            for h in historico
-        ],
+        # gráfico "Evolução": HORAS_TOTAL e HORAS_DESENVOLVIMENTO de Registro_Progresso
+        "frequency": evolucao_horas_usuario(historico, datetime.now().date()),
         "recentCourses": [
             {
                 "title": m["curso"],
@@ -431,7 +428,7 @@ def colaborador_detalhe(id_usuario: int, usuario=Depends(usuario_atual)):
             bd.listar_matriculas_usuario(id_usuario),
             bd.buscar_skill_usuario(id_usuario),
             bd.listar_competencias_concluidas(id_usuario),
-            bd.listar_historico_progresso_usuario(id_usuario),
+            bd.listar_historico_horas_usuario(id_usuario),
         )
     except Error as erro:
         print(f"Erro no MySQL: {erro}")
@@ -441,52 +438,75 @@ def colaborador_detalhe(id_usuario: int, usuario=Depends(usuario_atual)):
 # ------------------------------------------------------------------ progresso
 
 
-def evolucao_progresso(grupo_por_usuario: dict, historico: dict, hoje) -> tuple:
-    """Média diária do progresso por grupo (setor) e de todos ("todos").
+# Registro_Progresso.tipo -> nome da linha no gráfico (as duas linhas de horas)
+SERIES_HORAS = {"HORAS_TOTAL": "total", "HORAS_DESENVOLVIMENTO": "development"}
 
-    `historico` é {id_usuario: {dia: percentual}}. Em cada dia vale o último percentual
-    conhecido de cada colaborador (até ele ter um registro, ele não entra na média).
-    Retorna (dias, {grupo: [média por dia], "todos": [...]}).
+
+def historico_horas(linhas_historico: list, usuarios=None) -> dict:
+    """Linhas (id_usuario, tipo, dia, valor) -> {serie: {id_usuario: {dia: horas}}}.
+
+    Com `usuarios`, só entram esses ids (ex.: os colaboradores ativos da equipe).
     """
-    datas = [dia for registros in historico.values() for dia in registros]
-    if not datas:
-        return [], {}
-    dias = dias_da_serie(datas + [hoje])
-
-    ultimo = {}                                         # id_usuario -> último percentual conhecido
-    medias = {grupo: [] for grupo in set(grupo_por_usuario.values())}
-    medias["todos"] = []
-    for dia in dias:
-        for id_usuario, registros in historico.items():
-            if dia in registros:
-                ultimo[id_usuario] = registros[dia]
-        for grupo, serie in medias.items():
-            valores = [v for u, v in ultimo.items() if grupo == "todos" or grupo_por_usuario.get(u) == grupo]
-            serie.append(round(sum(valores) / len(valores), 1) if valores else 0)
-    return dias, medias
-
-
-def historico_por_usuario(linhas_historico: list) -> dict:
-    """Linhas (id_usuario, dia, valor) de PROGRESSO_USUARIO -> {id_usuario: {dia: percentual}}."""
-    historico = {}
-    for id_usuario, dia, valor in linhas_historico:     # em ordem de data: o último do dia prevalece
-        historico.setdefault(id_usuario, {})[dia] = float(valor)
+    historico = {serie: {} for serie in SERIES_HORAS.values()}
+    for id_usuario, tipo, dia, valor in linhas_historico:   # em ordem de data: o último do dia prevalece
+        if usuarios is None or id_usuario in usuarios:
+            historico[SERIES_HORAS[tipo]].setdefault(id_usuario, {})[dia] = float(valor)
     return historico
 
 
-def evolucao_progresso_equipe(linhas_ranking: list, linhas_historico: list, hoje) -> tuple:
-    """Evolução do progresso médio da equipe por setor (e "todos").
+def evolucao_horas(grupo_por_usuario: dict, historico: dict, hoje) -> tuple:
+    """Soma diária das horas (total e desenvolvimento) por grupo (setor) e de todos ("todos").
 
-    Usa as linhas de buscar_ranking_progresso: só entram os colaboradores ativos da equipe,
-    e o ponto de hoje é o progresso atual das matrículas (mesma média do ranking).
+    `historico` é {serie: {id_usuario: {dia: horas}}}. Em cada dia vale o último valor
+    conhecido de cada colaborador (até ele ter um registro, ele não soma nada).
+    Retorna (dias, {grupo: {"total": [...], "development": [...]}, "todos": {...}}).
     """
-    historico = historico_por_usuario(linhas_historico)
-    setor_por_usuario = {}
-    for id_setor, _, _, id_usuario, _, matriculas, soma_percentual, _, _ in linhas_ranking:
-        setor_por_usuario[id_usuario] = str(id_setor)
-        historico.setdefault(id_usuario, {})[hoje] = float(soma_percentual) / matriculas if matriculas else 0
-    historico = {u: r for u, r in historico.items() if u in setor_por_usuario}
-    return evolucao_progresso(setor_por_usuario, historico, hoje)
+    datas = [dia for por_usuario in historico.values() for registros in por_usuario.values() for dia in registros]
+    if not datas:
+        return [], {}
+    dias = dias_da_serie(datas + [hoje])
+    grupos = set(grupo_por_usuario.values()) | {"todos"}
+
+    somas = {grupo: {} for grupo in grupos}
+    for serie, por_usuario in historico.items():
+        ultimo = {}                                     # id_usuario -> último valor conhecido
+        for grupo in grupos:
+            somas[grupo][serie] = []
+        for dia in dias:
+            for id_usuario, registros in por_usuario.items():
+                if dia in registros:
+                    ultimo[id_usuario] = registros[dia]
+            for grupo in grupos:
+                valores = [v for u, v in ultimo.items() if grupo == "todos" or grupo_por_usuario.get(u) == grupo]
+                somas[grupo][serie].append(round(sum(valores), 1))
+    return dias, somas
+
+
+def evolucao_horas_equipe(linhas_ranking: list, linhas_historico: list, hoje) -> tuple:
+    """Evolução das horas da equipe por setor (e "todos").
+
+    Usa as linhas de buscar_ranking_progresso para saber o setor de cada colaborador ativo da equipe.
+    """
+    setor_por_usuario = {linha[3]: str(linha[0]) for linha in linhas_ranking}   # id_usuario -> id_setor
+    historico = historico_horas(linhas_historico, setor_por_usuario)
+    return evolucao_horas(setor_por_usuario, historico, hoje)
+
+
+def series_horas_vazias(quantidade_dias: int) -> dict:
+    return {serie: [0] * quantidade_dias for serie in SERIES_HORAS.values()}
+
+
+HISTORICO_USUARIO_DIAS = 90          # gráficos de um colaborador: últimos 90 dias
+
+
+def evolucao_horas_usuario(linhas_historico: list, hoje) -> list:
+    """Linhas de listar_historico_horas_usuario -> [{"date", "total", "development"}] (últimos 90 dias)."""
+    dias, somas = evolucao_horas({}, historico_horas(linhas_historico), hoje)
+    pontos = [
+        {"date": dia.isoformat(), **{serie: valores[i] for serie, valores in somas["todos"].items()}}
+        for i, dia in enumerate(dias)
+    ]
+    return pontos[-HISTORICO_USUARIO_DIAS:]
 
 
 def montar_progresso(linhas_ranking: list, linhas_historico: list) -> dict:
@@ -514,9 +534,14 @@ def montar_progresso(linhas_ranking: list, linhas_historico: list) -> dict:
             "progress": percentual(soma_percentual, matriculas),
             "hours": round(float(horas)),
             "completed": int(concluidos),
+            # para a tela recalcular os cards por setor (mesmas contas dos kpis abaixo)
+            "sectorId": setor_id,
+            "enrollments": int(matriculas),
+            "progressSum": float(soma_percentual),
+            "hoursExact": float(horas),
         })
 
-    dias, progresso_por_dia = evolucao_progresso_equipe(linhas_ranking, linhas_historico, hoje)
+    dias, horas_por_dia = evolucao_horas_equipe(linhas_ranking, linhas_historico, hoje)
 
     # legenda e filtro na ordem dos setores (o ranking vem ordenado por progresso)
     setores = dict(sorted(setores.items(), key=lambda item: int(item[0])))
@@ -541,19 +566,20 @@ def montar_progresso(linhas_ranking: list, linhas_historico: list) -> dict:
             "to": (dias[-1] if dias else hoje).isoformat(),
         },
         "dates": [dia.isoformat() for dia in dias],
-        "dailyProgress": {
-            setor_id: progresso_por_dia.get(setor_id, [0] * len(dias))
-            for setor_id in setores
+        # horas por dia (linhas "total" e "development") de cada setor e da equipe inteira ("todos")
+        "dailyHours": {
+            setor_id: horas_por_dia.get(setor_id, series_horas_vazias(len(dias)))
+            for setor_id in [*setores, "todos"]
         },
     }
 
 
 @app.get("/progresso")
 def progresso(usuario=Depends(exigir_papel(PAPEL_GESTOR))):
-    """Ranking e evolução diária do progresso médio por setor (só a equipe do gestor logado)."""
+    """Ranking e evolução diária das horas por setor (só a equipe do gestor logado)."""
     try:
         linhas_ranking = bd.buscar_ranking_progresso(usuario["id_empresa"], usuario["id_usuario"])
-        linhas_historico = bd.buscar_historico_progresso_equipe(usuario["id_empresa"], usuario["id_usuario"])
+        linhas_historico = bd.buscar_historico_horas_equipe(usuario["id_empresa"], usuario["id_usuario"])
     except Error as erro:
         print(f"Erro no MySQL: {erro}")
         raise HTTPException(status_code=500, detail="Erro interno ao consultar o progresso")
@@ -571,6 +597,9 @@ def montar_catalogo_cursos(linhas: list, inscritos_equipe: int) -> dict:
         "enrolled": int(l["inscritos"]),
         "avgProgress": percentual(l["soma_percentual"], l["inscritos"]),
         "status": status_usuario(l["ativo"]),          # Curso.ativo -> "Ativo" / "Inativo"
+        # para a tela recalcular os cards conforme o filtro
+        "completed": int(l["concluidos"]),
+        "enrolledIds": separar_ids(l["ids_inscritos"]),
     } for l in linhas]
 
     matriculas = sum(i["enrolled"] for i in itens)
@@ -717,17 +746,16 @@ def montar_dashboard_gestor(resumo_setores: list, linhas_ranking: list, linhas_h
     horas = round(sum(float(l["horas"]) for l in resumo_setores))
     em_andamento = sum(int(c["quantidade"]) for c in cursos_andamento)
 
-    # gráfico: progresso médio diário por setor e da equipe inteira ("todos")
+    # gráfico: horas por dia (linhas "total" e "development") por setor e da equipe inteira ("todos")
     hoje = datetime.now().date()
-    dias, progresso_por_dia = evolucao_progresso_equipe(linhas_ranking, linhas_historico, hoje)
-    vazio = [0] * len(dias)
-    daily = {s["id"]: progresso_por_dia.get(s["id"], vazio) for s in setores}
-    daily["todos"] = progresso_por_dia.get("todos", vazio)
+    dias, horas_por_dia = evolucao_horas_equipe(linhas_ranking, linhas_historico, hoje)
+    daily = {s["id"]: horas_por_dia.get(s["id"], series_horas_vazias(len(dias))) for s in setores}
+    daily["todos"] = horas_por_dia.get("todos", series_horas_vazias(len(dias)))
 
     return {
         "periodDefault": {"from": (dias[0] if dias else hoje).isoformat(), "to": (dias[-1] if dias else hoje).isoformat()},
         "dates": [d.isoformat() for d in dias],
-        "dailyProgress": daily,
+        "dailyHours": daily,
         "sectors": [{"id": s["id"], "name": s["name"]} for s in setores],   # opções do filtro de setor
         "gestor": {
             "subtitle": "Aqui está o panorama do desenvolvimento da sua equipe.",
@@ -755,14 +783,15 @@ def montar_dashboard_colaborador(matriculas: list, historico: list) -> dict:
     horas = horas_estudadas(matriculas)
     soma = sum(float(m["percentual_atual"]) for m in matriculas)
 
-    # gráfico: histórico PROGRESSO_USUARIO + o progresso atual das matrículas como ponto de hoje
+    # gráfico: HORAS_TOTAL e HORAS_DESENVOLVIMENTO de Registro_Progresso
     hoje = datetime.now().date()
-    registros = {h["data_registro"].date(): float(h["valor"]) for h in historico}
-    registros[hoje] = soma / len(matriculas) if matriculas else 0
-    dias, medias = evolucao_progresso({}, {"eu": registros}, hoje)
+    evolucao = evolucao_horas_usuario(historico, hoje)
 
     return {
-        "periodDefault": {"from": dias[0].isoformat(), "to": dias[-1].isoformat()},
+        "periodDefault": {
+            "from": evolucao[0]["date"] if evolucao else hoje.isoformat(),
+            "to": evolucao[-1]["date"] if evolucao else hoje.isoformat(),
+        },
         "colaborador": {
             "subtitle": "Aqui está o panorama do seu desenvolvimento.",
             "kpis": [
@@ -772,7 +801,7 @@ def montar_dashboard_colaborador(matriculas: list, historico: list) -> dict:
                 {"label": "Cursos Concluídos", "value": str(len(concluidas)), "note": "cursos finalizados"},
             ],
             "goal": None,                    # meta do mês: regra não definida
-            "evolution": [{"date": d.isoformat(), "value": v} for d, v in zip(dias, medias["todos"])],
+            "evolution": evolucao,                     # [{"date", "total", "development"}]
         },
     }
 
@@ -784,7 +813,7 @@ def dashboard_gestor(usuario=Depends(exigir_papel(PAPEL_GESTOR))):
     try:
         resumo = bd.buscar_resumo_setores(empresa, gestor)
         ranking = bd.buscar_ranking_progresso(empresa, gestor)
-        historico = bd.buscar_historico_progresso_equipe(empresa, gestor)
+        historico = bd.buscar_historico_horas_equipe(empresa, gestor)
         cursos_andamento = bd.listar_cursos_em_andamento_equipe(empresa, gestor)
     except Error as erro:
         print(f"Erro no MySQL: {erro}")
@@ -797,7 +826,7 @@ def dashboard_colaborador(usuario=Depends(exigir_papel(PAPEL_COLABORADOR))):
     """Dashboard do colaborador logado."""
     try:
         matriculas = bd.listar_matriculas_usuario(usuario["id_usuario"])
-        historico = bd.listar_historico_progresso_usuario(usuario["id_usuario"])
+        historico = bd.listar_historico_horas_usuario(usuario["id_usuario"])
     except Error as erro:
         print(f"Erro no MySQL: {erro}")
         raise HTTPException(status_code=500, detail="Erro interno ao consultar o dashboard")
@@ -1001,6 +1030,13 @@ def texto_ou_nulo(valor: Optional[str]) -> Optional[str]:
 def formatar_numero(valor) -> str:
     """1347 -> '1.347' (milhar brasileiro)."""
     return f"{int(valor):,}".replace(",", ".")
+
+
+def separar_ids(valor) -> list:
+    """GROUP_CONCAT ("3,7,12", bytes ou NULL) -> ["3", "7", "12"]."""
+    if isinstance(valor, (bytes, bytearray)):
+        valor = valor.decode()
+    return [i for i in str(valor or "").split(",") if i]
 
 
 def percentual(soma, quantidade) -> int:

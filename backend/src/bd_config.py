@@ -224,17 +224,21 @@ class BancoDeDados:
             (id_usuario,),
         )
 
-    def listar_historico_progresso_usuario(self, id_usuario, limite=90):
-        """Últimos registros diários de PROGRESSO_USUARIO (tabela Registro_Progresso), do mais antigo ao mais novo."""
-        linhas = self._consultar(
-            """SELECT data_registro, valor
+    def listar_historico_horas_usuario(self, id_usuario):
+        """Registros HORAS_TOTAL e HORAS_DESENVOLVIMENTO (tabela Registro_Progresso) do usuário,
+        do mais antigo ao mais novo.
+
+        Cada linha (tupla): id_usuario, tipo, data do registro (date), valor (horas).
+        """
+        return self._consultar(
+            """SELECT id_registro, tipo, DATE(data_registro), valor
                FROM Registro_Progresso
-               WHERE nome_tabela = 'Usuario' AND id_registro = %s AND tipo = 'PROGRESSO_USUARIO'
-               ORDER BY data_registro DESC
-               LIMIT %s""",
-            (id_usuario, limite),
+               WHERE nome_tabela = 'Usuario' AND id_registro = %s
+                 AND tipo IN ('HORAS_TOTAL', 'HORAS_DESENVOLVIMENTO')
+               ORDER BY data_registro, id""",
+            (id_usuario,),
+            como_dict=False,
         )
-        return list(reversed(linhas))
 
     # ------------------------------------------------------------------ progresso
 
@@ -265,16 +269,17 @@ class BancoDeDados:
             como_dict=False,
         )
 
-    def buscar_historico_progresso_equipe(self, id_empresa, id_gestor):
-        """Registros PROGRESSO_USUARIO (tabela Registro_Progresso) da equipe (ATIVOS), do mais antigo ao mais novo.
+    def buscar_historico_horas_equipe(self, id_empresa, id_gestor):
+        """Registros HORAS_TOTAL e HORAS_DESENVOLVIMENTO (tabela Registro_Progresso) da equipe (ATIVOS),
+        do mais antigo ao mais novo.
 
-        Cada linha (tupla): id_usuario, data do registro (date), valor (percentual).
+        Cada linha (tupla): id_usuario, tipo, data do registro (date), valor (horas).
         """
         return self._consultar(
-            """SELECT U.id_usuario, DATE(R.data_registro), R.valor
+            """SELECT U.id_usuario, R.tipo, DATE(R.data_registro), R.valor
                FROM Registro_Progresso R
                JOIN Usuario U ON U.id_usuario = R.id_registro
-               WHERE R.nome_tabela = 'Usuario' AND R.tipo = 'PROGRESSO_USUARIO'
+               WHERE R.nome_tabela = 'Usuario' AND R.tipo IN ('HORAS_TOTAL', 'HORAS_DESENVOLVIMENTO')
                  AND U.id_empresa = %s AND U.id_gestor = %s
                  AND U.papel_acesso = %s AND U.ativo = 1
                ORDER BY R.data_registro, R.id""",
@@ -288,6 +293,8 @@ class BancoDeDados:
         """Todo o catálogo, com os números da equipe do gestor (só ATIVOS).
 
         Matrículas de quem não é da equipe ficam com U nulo e não entram nas contas.
+        ids_inscritos ("3,7,12" ou NULL) deixa a tela recalcular os cards com o filtro
+        sem contar duas vezes quem faz mais de um curso.
         """
         return self._consultar(
             """SELECT C.id_curso, C.nome, C.ativo, CA.nome AS categoria,
@@ -295,7 +302,8 @@ class BancoDeDados:
                       COALESCE(SUM(CASE WHEN U.id_usuario IS NOT NULL
                                         THEN CU.percentual_atual END), 0) AS soma_percentual,
                       COALESCE(SUM(CASE WHEN U.id_usuario IS NOT NULL AND CU.status = 'CONCLUIDO'
-                                        THEN 1 ELSE 0 END), 0) AS concluidos
+                                        THEN 1 ELSE 0 END), 0) AS concluidos,
+                      GROUP_CONCAT(DISTINCT U.id_usuario) AS ids_inscritos
                FROM Curso C
                LEFT JOIN Categoria CA ON CA.id_categoria = C.id_categoria
                LEFT JOIN Curso_Usuario CU ON CU.id_curso = C.id_curso

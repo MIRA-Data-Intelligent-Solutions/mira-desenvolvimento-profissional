@@ -179,12 +179,12 @@ function buscarDados(recurso) {
 
 /* ---------------------------------------------------------------- dashboards */
 
-/** GET /dashboard/gestor -> { periodDefault, dates, dailyProgress, sectors, gestor: { subtitle, kpis, sectorProgress, runningCourses } } */
+/** GET /dashboard/gestor -> { periodDefault, dates, dailyHours: { setor|todos: { total, development } }, sectors, gestor: { subtitle, kpis, sectorProgress, runningCourses } } */
 function buscarDashboardGestor() {
   return requisitarApi(rota('dashboardGestor'));
 }
 
-/** GET /dashboard/colaborador -> { periodDefault, colaborador: { subtitle, kpis, goal, evolution } } */
+/** GET /dashboard/colaborador -> { periodDefault, colaborador: { subtitle, kpis, goal, evolution: [{ date, total, development }] } } */
 function buscarDashboardColaborador() {
   return requisitarApi(rota('dashboardColaborador'));
 }
@@ -224,7 +224,7 @@ function criarColaborador(dados) {
 
 /* ---------------------------------------------------------------- progresso */
 
-/** GET /progresso -> { kpis, ranking, sectors, legendSectors, periodDefault, dates, dailyProgress } */
+/** GET /progresso -> { kpis, ranking, sectors, legendSectors, periodDefault, dates, dailyHours: { setor|todos: { total, development } } } */
 function buscarProgresso() {
   return requisitarApi(rota('progresso'));
 }

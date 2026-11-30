@@ -61,23 +61,24 @@ $(function () {
 
   function desenharGrafico(p) {
     if (grafico) { grafico.destroy(); grafico = null; }
-    // Progresso médio diário do setor escolhido (ou da equipe inteira, em "todos")
-    var porSetor = dashboard.dailyProgress || {};
-    var chave = porSetor[filtros.setor] ? filtros.setor : 'todos';
-    var serie = recortarPeriodo(dashboard.dates, porSetor[chave], p.de, p.ate);
-    if (!serie.categories.length) {
+    $('#legenda-grafico').html(legend(LINHAS_HORAS));
+    // Horas totais e de desenvolvimento por dia do setor escolhido (ou da equipe inteira, em "todos")
+    var porSetor = dashboard.dailyHours || {};
+    var horas = porSetor[filtros.setor] || porSetor.todos || {};
+    var grafHoras = seriesHoras(dashboard.dates, function (key) { return horas[key]; }, p.de, p.ate);
+    if (!dashboard.dates.length || !grafHoras.categories.length) {
       $('#grafico-horas').html(emptyState({ title: 'Sem dados no período', text: 'Escolha outro intervalo de datas.', iconName: 'calendar' }));
       return;
     }
     $('#grafico-horas').empty();
     grafico = areaChart(document.getElementById('grafico-horas'), {
-      categories: serie.categories,
-      series: [{ name: 'Progresso médio', color: 'var(--chart-line)', data: serie.values }],
+      categories: grafHoras.categories,
+      series: grafHoras.series,
       height: 250,
       formatX: function (c) { return formatDate(c, 'DD/MM'); },
       formatTitle: function (c) { return formatDate(c); },
-      formatY: function (v) { return Number(v.toFixed(1)) + '%'; },
-      ariaLabel: 'Evolução do progresso médio da equipe'
+      formatY: formatHours,
+      ariaLabel: 'Evolução do desenvolvimento da equipe'
     });
   }
 
